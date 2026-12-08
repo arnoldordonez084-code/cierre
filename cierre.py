@@ -1,5 +1,4 @@
 import streamlit as st
-from streamlit_gsheets import GSheetsConnection
 import pandas as pd
 from datetime import datetime
 
@@ -12,28 +11,49 @@ CATS = [
 ]
 PERSONAS = ["Nelson", "Arnold", "Sailing"]
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
-COLUMNAS = ["id", "Persona", "Banco / Categoría", "Día", "Fecha", "Fecha y Hora", "Por qué", "Cantidad", "Estado"]
 
-conn = st.connection("gsheets", type=GSheetsConnection)
-
-def cargar_datos():
-    try:
-        df = conn.read(ttl=0)
-        if df is None or df.empty:
-            return []
-        df = df.dropna(how="all")
-        return df.to_dict(orient="records")
-    except Exception:
-        return []
-
-def guardar_datos(datos):
-    df = pd.DataFrame(datos, columns=COLUMNAS)
-    conn.update(data=df)
+# Memoria de la sesión (sin nube externa, cero errores de conexión)
+if "registros" not in st.session_state:
+    st.session_state.registros = []
 
 st.title("Cálculo de las tarjetas del cierre del corte")
 
-registros = cargar_datos()
+# Opción para cargar un archivo Excel/CSV guardado anteriormente
+with st.expander("📂 Cargar respaldo anterior de Excel (.csv) si tienes uno", expanded=False):
+    archivo_subido = st.file_uploader("Selecciona tu archivo Calculo_tarjetas_cierre_corte.csv", type=["csv"])
+    if archivo_subido is not None:
+        if st.button("Cargar datos del archivo"):
+            try:
+                lineas = archivo_subido.getvalue().decode("utf-8-sig").splitlines()
+                datos_cargados = []
+                leyendo_tabla = False
+                for linea in lineas:
+                    partes = linea.split(";")
+                    if len(partes) >= 7 and partes[0] == "Persona":
+                        leyendo_tabla = True
+                        continue
+                    if leyendo_tabla:
+                        if len(partes) < 7 or not partes[0].strip():
+                            break
+                        datos_cargados.append({
+                            "id": len(datos_cargados) + int(datetime.now().timestamp() * 1000),
+                            "Persona": partes[0].strip(),
+                            "Banco / Categoría": partes[1].strip(),
+                            "Día": partes[2].strip(),
+                            "Fecha": partes[4].strip()[:10],
+                            "Fecha y Hora": partes[4].strip(),
+                            "Por qué": partes[5].strip(),
+                            "Cantidad": float(partes[6].replace(",", ".").strip()),
+                            "Estado": partes[7].strip() if len(partes) > 7 else "No pagado (Debe)"
+                        })
+                if datos_cargados:
+                    st.session_state.registros = datos_cargados
+                    st.success("Datos cargados correctamente.")
+                    st.rerun()
+            except Exception as e:
+                st.error(f"No se pudo leer el archivo: {e}")
 
+# Formulario para agregar nuevos movimientos
 with st.expander("➕ Agregar Nuevo Movimiento", expanded=True):
     col1, col2, col3, col4, col5, col6 = st.columns([1.5, 2, 1.3, 1.8, 2.2, 1.5])
     with col1:
@@ -55,7 +75,7 @@ with st.expander("➕ Agregar Nuevo Movimiento", expanded=True):
             dia_nombre = DIAS[fecha.weekday()]
             fecha_solo_str = fecha.strftime('%Y-%m-%d')
             fecha_hora_str = f"{fecha_solo_str} {hora.strftime('%H:%M')}"
-            registros.append({
+            st.session_state.registros.append({
                 "id": int(datetime.now().timestamp() * 1000),
                 "Persona": persona,
                 "Banco / Categoría": categoria,
@@ -66,46 +86,46 @@ with st.expander("➕ Agregar Nuevo Movimiento", expanded=True):
                 "Cantidad": float(monto),
                 "Estado": estado
             })
-            guardar_datos(registros)
             st.rerun()
         else:
             st.error("Ingresa una cantidad mayor a 0 y escribe el motivo.")
 
 st.divider()
 
+# Filtros por Persona y Día guardado
 st.subheader("🔍 Filtrar por Persona y Día Guardado")
 f_col1, f_col2 = st.columns(2)
 
 with f_col1:
     filtro_persona = st.selectbox("Seleccionar Persona:", ["Todas"] + PERSONAS)
 
-fechas_guardadas = sorted(list(set(str(r.get("Fecha", "")) for r in registros if r.get("Fecha"))), reverse=True)
+fechas_guardadas = sorted(list(set(r["Fecha"] for r in st.session_state.registros if r.get("Fecha"))), reverse=True)
 with f_col2:
     filtro_fecha = st.selectbox("Seleccionar Fecha / Día guardado:", ["Todos los días"] + fechas_guardadas)
 
 registros_filtrados = []
-for r in registros:
-    pers_reg = str(r.get("Persona", "Sin asignar"))
-    fec_reg = str(r.get("Fecha", ""))
-    cumple_persona = (filtro_persona == "Todas") or (pers_reg == filtro_persona)
-    cumple_fecha = (filtro_fecha == "Todos los días") or (fec_reg == filtro_fecha)
+for r in st.session_state.registros:
+    cumple_persona = (filtro_persona == "Todas") or (r["Persona"] == filtro_persona)
+    cumple_fecha = (filtro_fecha == "Todos los días") or (r["Fecha"] == filtro_fecha)
     if cumple_persona and cumple_fecha:
         registros_filtrados.append(r)
 
+# Cálculo de totales según la selección
 totales = {c: 0.0 for c in CATS}
 total_pagado = 0.0
 total_debe = 0.0
 
 for r in registros_filtrados:
-    cat = str(r.get("Banco / Categoría", ""))
-    cant = float(r.get("Cantidad", 0))
+    cat = r["Banco / Categoría"]
+    cant = float(r["Cantidad"])
     if cat in totales:
         totales[cat] += cant
-    if str(r.get("Estado", "")) == "Pagado":
+    if r["Estado"] == "Pagado":
         total_pagado += cant
     else:
         total_debe += cant
 
+# Mostrar tarjetas de resumen
 st.subheader("Resumen por Bancos, Gastos y Préstamos")
 cols = st.columns(4)
 items_resumen = list(totales.items()) + [("TOTAL PAGADO", total_pagado), ("TOTAL DEBE", total_debe)]
@@ -116,68 +136,83 @@ for idx, (nombre, valor) in enumerate(items_resumen):
 
 st.divider()
 
+# Corregir, Cambiar Estado o Borrar
 if registros_filtrados:
     st.subheader("✏️ Corregir, Cambiar Estado (Pagado/Debe) o Borrar")
     opciones_reg = [
-        f"{i+1}. [{r.get('Persona', 'N/A')}] {r['Banco / Categoría']} | L. {float(r['Cantidad']):.2f} | {r['Fecha y Hora']} | {r['Por qué']} ({r['Estado']})"
+        f"{i+1}. [{r['Persona']}] {r['Banco / Categoría']} | L. {r['Cantidad']:.2f} | {r['Fecha y Hora']} | {r['Por qué']} ({r['Estado']})"
         for i, r in enumerate(registros_filtrados)
     ]
-    sel_idx = st.selectbox("Selecciona el movimiento que quieres modificar o eliminar:", range(len(registros_filtrados)), format_func=lambda x: opciones_reg[x])
+    sel_idx = st.selectbox("Selecciona el movimiento a modificar o eliminar:", range(len(registros_filtrados)), format_func=lambda x: opciones_reg[x])
     reg_sel = registros_filtrados[sel_idx]
-    real_idx = registros.index(reg_sel)
+    real_idx = st.session_state.registros.index(reg_sel)
 
     c_ed0, c_ed1, c_ed2, c_ed3, c_ed4 = st.columns([1.5, 2, 1.3, 2.2, 1.5])
     with c_ed0:
-        pers_actual = str(reg_sel.get("Persona", PERSONAS[0]))
-        nueva_persona = st.selectbox("Cambiar Persona", PERSONAS, index=PERSONAS.index(pers_actual) if pers_actual in PERSONAS else 0, key="ed_per")
+        nueva_persona = st.selectbox("Cambiar Persona", PERSONAS, index=PERSONAS.index(reg_sel["Persona"]) if reg_sel["Persona"] in PERSONAS else 0, key="ed_per")
     with c_ed1:
-        cat_actual = str(reg_sel.get("Banco / Categoría", CATS[0]))
-        nueva_cat = st.selectbox("Cambiar Banco / Categoría", CATS, index=CATS.index(cat_actual) if cat_actual in CATS else 0, key="ed_cat")
+        nueva_cat = st.selectbox("Cambiar Banco / Categoría", CATS, index=CATS.index(reg_sel["Banco / Categoría"]) if reg_sel["Banco / Categoría"] in CATS else 0, key="ed_cat")
     with c_ed2:
         nuevo_monto = st.number_input("Cambiar Cantidad (L.)", min_value=0.0, value=float(reg_sel["Cantidad"]), step=10.0, format="%.2f", key="ed_mon")
     with c_ed3:
-        nuevo_motivo = st.text_input("Cambiar ¿Por qué?", value=str(reg_sel["Por qué"]), key="ed_mot")
+        nuevo_motivo = st.text_input("Cambiar ¿Por qué?", value=reg_sel["Por qué"], key="ed_mot")
     with c_ed4:
-        est_actual = str(reg_sel.get("Estado", "No pagado (Debe)"))
-        nuevo_estado = st.selectbox("Cambiar Estado", ["No pagado (Debe)", "Pagado"], index=0 if est_actual == "No pagado (Debe)" else 1, key="ed_est")
+        nuevo_estado = st.selectbox("Cambiar Estado", ["No pagado (Debe)", "Pagado"], index=0 if reg_sel["Estado"] == "No pagado (Debe)" else 1, key="ed_est")
 
     b1, b2, b3 = st.columns(3)
     with b1:
         if st.button("💾 Guardar Corrección", use_container_width=True):
-            registros[real_idx]["Persona"] = nueva_persona
-            registros[real_idx]["Banco / Categoría"] = nueva_cat
-            registros[real_idx]["Cantidad"] = float(nuevo_monto)
-            registros[real_idx]["Por qué"] = nuevo_motivo.strip()
-            registros[real_idx]["Estado"] = nuevo_estado
-            guardar_datos(registros)
+            st.session_state.registros[real_idx]["Persona"] = nueva_persona
+            st.session_state.registros[real_idx]["Banco / Categoría"] = nueva_cat
+            st.session_state.registros[real_idx]["Cantidad"] = float(nuevo_monto)
+            st.session_state.registros[real_idx]["Por qué"] = nuevo_motivo.strip()
+            st.session_state.registros[real_idx]["Estado"] = nuevo_estado
             st.success("Movimiento actualizado.")
             st.rerun()
     with b2:
-        texto_toggle = "✅ Marcar como PAGADO" if str(reg_sel["Estado"]) != "Pagado" else "🔴 Marcar como DEBE"
+        texto_toggle = "✅ Marcar como PAGADO" if reg_sel["Estado"] != "Pagado" else "🔴 Marcar como DEBE"
         if st.button(texto_toggle, use_container_width=True):
-            registros[real_idx]["Estado"] = "Pagado" if str(reg_sel["Estado"]) != "Pagado" else "No pagado (Debe)"
-            guardar_datos(registros)
+            st.session_state.registros[real_idx]["Estado"] = "Pagado" if reg_sel["Estado"] != "Pagado" else "No pagado (Debe)"
             st.rerun()
     with b3:
         if st.button("🗑️ Borrar Movimiento", use_container_width=True):
-            registros.pop(real_idx)
-            guardar_datos(registros)
+            st.session_state.registros.pop(real_idx)
             st.rerun()
 
     st.divider()
 
-    st.subheader("Detalle de Movimientos Seleccionados")
-    df = pd.DataFrame(registros_filtrados).drop(columns=["id", "Fecha"], errors="ignore")
-    st.dataframe(df, use_container_width=True, hide_index=True)
+    # Tabla general
+    st.subheader("Detalle de Movimientos")
+    df_vista = pd.DataFrame(registros_filtrados)[["Persona", "Banco / Categoría", "Día", "Fecha y Hora", "Por qué", "Cantidad", "Estado"]]
+    st.dataframe(df_vista, use_container_width=True, hide_index=True)
 
-    csv_data = df.to_csv(index=False, sep=";").encode("utf-8-sig")
+    # Generar documento completo para Excel (Detalle + Resumen de totales)
+    lineas_excel = [
+        "Cálculo de las tarjetas del cierre del corte",
+        "",
+        "Persona;Banco / Categoría;Día;Fecha;Fecha y Hora;Por qué;Cantidad;Estado"
+    ]
+    for r in registros_filtrados:
+        lineas_excel.append(
+            f"{r['Persona']};{r['Banco / Categoría']};{r['Día']};{r['Fecha']};{r['Fecha y Hora']};{r['Por qué']};{r['Cantidad']:.2f};{r['Estado']}"
+        )
+
+    lineas_excel.append("")
+    lineas_excel.append("RESUMEN DE TOTALES;MONTO")
+    for nombre, valor in items_resumen:
+        lineas_excel.append(f"{nombre};{valor:.2f}")
+
+    contenido_csv = "\n".join(lineas_excel).encode("utf-8-sig")
+
     st.download_button(
-        label="📥 Descargar Selección en Excel (.csv)",
-        data=csv_data,
+        label="📥 Generar y Descargar Documento Excel (.csv) con Todo el Resumen",
+        data=contenido_csv,
         file_name="Calculo_tarjetas_cierre_corte.csv",
         mime="text/csv",
+        type="primary",
         use_container_width=True
     )
 else:
-    st.info("No hay movimientos registrados para la persona o fecha seleccionada.")
+    st.info("No hay movimientos registrados todavía. Agrega tus movimientos arriba y al final descarga el documento en Excel.")
+
 
