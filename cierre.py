@@ -1,9 +1,13 @@
+
 import streamlit as st
 import pandas as pd
+import json
+import os
 from datetime import datetime
 
 st.set_page_config(page_title="Cálculo de las tarjetas del cierre del corte", layout="wide")
 
+ARCHIVO = "datos_cierre_tarjetas.json"
 CATS = [
     "Banco Atlántida", "Banco Ficohsa", "Banco BAC", "Banco Cuscatlán", "Banco Guadalupe",
     "Gastos de Nelson", "Gastos de Arnold", "Gastos de Sailing",
@@ -12,9 +16,22 @@ CATS = [
 PERSONAS = ["Nelson", "Arnold", "Sailing"]
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 
-# Memoria de la sesión (sin nube externa, cero errores de conexión)
+def cargar_datos():
+    if os.path.exists(ARCHIVO):
+        try:
+            with open(ARCHIVO, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return []
+    return []
+
+def guardar_datos(datos):
+    with open(ARCHIVO, "w", encoding="utf-8") as f:
+        json.dump(datos, f, ensure_ascii=False, indent=2)
+
+# Carga inicial desde el archivo guardado
 if "registros" not in st.session_state:
-    st.session_state.registros = []
+    st.session_state.registros = cargar_datos()
 
 st.title("Cálculo de las tarjetas del cierre del corte")
 
@@ -48,6 +65,7 @@ with st.expander("📂 Cargar respaldo anterior de Excel (.csv) si tienes uno", 
                         })
                 if datos_cargados:
                     st.session_state.registros = datos_cargados
+                    guardar_datos(st.session_state.registros)
                     st.success("Datos cargados correctamente.")
                     st.rerun()
             except Exception as e:
@@ -86,6 +104,7 @@ with st.expander("➕ Agregar Nuevo Movimiento", expanded=True):
                 "Cantidad": float(monto),
                 "Estado": estado
             })
+            guardar_datos(st.session_state.registros)
             st.rerun()
         else:
             st.error("Ingresa una cantidad mayor a 0 y escribe el motivo.")
@@ -167,16 +186,19 @@ if registros_filtrados:
             st.session_state.registros[real_idx]["Cantidad"] = float(nuevo_monto)
             st.session_state.registros[real_idx]["Por qué"] = nuevo_motivo.strip()
             st.session_state.registros[real_idx]["Estado"] = nuevo_estado
+            guardar_datos(st.session_state.registros)
             st.success("Movimiento actualizado.")
             st.rerun()
     with b2:
         texto_toggle = "✅ Marcar como PAGADO" if reg_sel["Estado"] != "Pagado" else "🔴 Marcar como DEBE"
         if st.button(texto_toggle, use_container_width=True):
             st.session_state.registros[real_idx]["Estado"] = "Pagado" if reg_sel["Estado"] != "Pagado" else "No pagado (Debe)"
+            guardar_datos(st.session_state.registros)
             st.rerun()
     with b3:
         if st.button("🗑️ Borrar Movimiento", use_container_width=True):
             st.session_state.registros.pop(real_idx)
+            guardar_datos(st.session_state.registros)
             st.rerun()
 
     st.divider()
@@ -204,15 +226,5 @@ if registros_filtrados:
 
     contenido_csv = "\n".join(lineas_excel).encode("utf-8-sig")
 
-    st.download_button(
-        label="📥 Generar y Descargar Documento Excel (.csv) con Todo el Resumen",
-        data=contenido_csv,
-        file_name="Calculo_tarjetas_cierre_corte.csv",
-        mime="text/csv",
-        type="primary",
-        use_container_width=True
-    )
-else:
-    st.info("No hay movimientos registrados todavía. Agrega tus movimientos arriba y al final descarga el documento en Excel.")
 
 
