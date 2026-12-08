@@ -51,6 +51,7 @@ with st.expander("➕ Agregar Nuevo Movimiento", expanded=True):
             dia_nombre = DIAS[fecha.weekday()]
             fecha_hora_str = f"{fecha.strftime('%Y-%m-%d')} {hora.strftime('%H:%M')}"
             registros.append({
+                "id": int(datetime.now().timestamp() * 1000),
                 "Banco / Categoría": categoria,
                 "Día": dia_nombre,
                 "Fecha y Hora": fecha_hora_str,
@@ -89,38 +90,62 @@ for idx, (nombre, valor) in enumerate(items_resumen):
 
 st.divider()
 
-# Tabla editable y descarga a Excel
-st.subheader("Detalle de Movimientos (Haz doble clic en cualquier celda para editar)")
-
+# Sección para Corregir, Cambiar Estado o Borrar cualquier movimiento
 if registros:
-    df = pd.DataFrame(registros)
-    df_editado = st.data_editor(
-        df,
-        num_rows="dynamic",
-        use_container_width=True,
-        column_config={
-            "Banco / Categoría": st.column_config.SelectboxColumn(options=CATS, required=True),
-            "Estado": st.column_config.SelectboxColumn(options=["No pagado (Debe)", "Pagado"], required=True),
-            "Cantidad": st.column_config.NumberColumn(min_value=0.0, format="L. %.2f", required=True)
-        }
-    )
+    st.subheader("✏️ Corregir, Cambiar Estado (Pagado/Debe) o Borrar")
+    opciones_reg = [
+        f"{i+1}. {r['Banco / Categoría']} | L. {r['Cantidad']:.2f} | {r['Por qué']} ({r['Estado']})"
+        for i, r in enumerate(registros)
+    ]
+    seleccion = st.selectbox("Selecciona el movimiento que quieres modificar o eliminar:", range(len(registros)), format_func=lambda x: opciones_reg[x])
+    reg_sel = registros[seleccion]
 
-    col_btn1, col_btn2 = st.columns(2)
-    with col_btn1:
-        if st.button("💾 Guardar Cambios de la Tabla", use_container_width=True):
-            guardar_datos(df_editado.to_dict(orient="records"))
-            st.success("Cambios guardados.")
+    c_ed1, c_ed2, c_ed3, c_ed4 = st.columns([2, 1.5, 2.5, 1.5])
+    with c_ed1:
+        nueva_cat = st.selectbox("Cambiar Banco / Categoría", CATS, index=CATS.index(reg_sel["Banco / Categoría"]) if reg_sel["Banco / Categoría"] in CATS else 0, key="ed_cat")
+    with c_ed2:
+        nuevo_monto = st.number_input("Cambiar Cantidad (L.)", min_value=0.0, value=float(reg_sel["Cantidad"]), step=10.0, format="%.2f", key="ed_mon")
+    with c_ed3:
+        nuevo_motivo = st.text_input("Cambiar ¿Por qué?", value=reg_sel["Por qué"], key="ed_mot")
+    with c_ed4:
+        nuevo_estado = st.selectbox("Cambiar Estado", ["No pagado (Debe)", "Pagado"], index=0 if reg_sel["Estado"] == "No pagado (Debe)" else 1, key="ed_est")
+
+    b1, b2, b3 = st.columns(3)
+    with b1:
+        if st.button("💾 Guardar Corrección", use_container_width=True):
+            registros[seleccion]["Banco / Categoría"] = nueva_cat
+            registros[seleccion]["Cantidad"] = float(nuevo_monto)
+            registros[seleccion]["Por qué"] = nuevo_motivo.strip()
+            registros[seleccion]["Estado"] = nuevo_estado
+            guardar_datos(registros)
+            st.success("Movimiento actualizado.")
+            st.rerun()
+    with b2:
+        texto_toggle = "✅ Marcar como PAGADO" if reg_sel["Estado"] != "Pagado" else "🔴 Marcar como DEBE"
+        if st.button(texto_toggle, use_container_width=True):
+            registros[seleccion]["Estado"] = "Pagado" if reg_sel["Estado"] != "Pagado" else "No pagado (Debe)"
+            guardar_datos(registros)
+            st.rerun()
+    with b3:
+        if st.button("🗑️ Borrar Movimiento", use_container_width=True):
+            registros.pop(seleccion)
+            guardar_datos(registros)
             st.rerun()
 
-    with col_btn2:
-        csv_data = df_editado.to_csv(index=False, sep=";").encode("utf-8-sig")
-        st.download_button(
-            label="📥 Descargar en Excel (.csv)",
-            data=csv_data,
-            file_name="Calculo_tarjetas_cierre_corte.csv",
-            mime="text/csv",
-            use_container_width=True
-        )
+    st.divider()
+
+    # Tabla general y descarga a Excel
+    st.subheader("Detalle Completo de Movimientos")
+    df = pd.DataFrame(registros).drop(columns=["id"], errors="ignore")
+    st.dataframe(df, use_container_width=True, hide_index=True)
+
+    csv_data = df.to_csv(index=False, sep=";").encode("utf-8-sig")
+    st.download_button(
+        label="📥 Descargar Todo en Excel (.csv)",
+        data=csv_data,
+        file_name="Calculo_tarjetas_cierre_corte.csv",
+        mime="text/csv",
+        use_container_width=True
+    )
 else:
     st.info("Aún no hay movimientos registrados. Usa el formulario de arriba para agregar el primero.")
-
