@@ -1,4 +1,3 @@
-
 import streamlit as st
 import pandas as pd
 import json
@@ -10,10 +9,10 @@ st.set_page_config(page_title="Cálculo de las tarjetas del cierre del corte", l
 ARCHIVO = "datos_cierre_tarjetas.json"
 CATS = [
     "Banco Atlántida", "Banco Ficohsa", "Banco BAC", "Banco Cuscatlán", "Banco Guadalupe",
-    "Gastos de Nelson", "Gastos de Arnold", "Gastos de Sailing",
+    "Gastos de Nelson", "Gastos de Arnold", "Gastos de Sylin",
     "Prestado de Arnold", "Prestado de Nelson"
 ]
-PERSONAS = ["Nelson", "Arnold", "Sailing"]
+PERSONAS = ["Nelson", "Arnold", "Sylin"]
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 
 def cargar_datos():
@@ -29,13 +28,11 @@ def guardar_datos(datos):
     with open(ARCHIVO, "w", encoding="utf-8") as f:
         json.dump(datos, f, ensure_ascii=False, indent=2)
 
-# Carga inicial desde el archivo guardado
 if "registros" not in st.session_state:
     st.session_state.registros = cargar_datos()
 
 st.title("Cálculo de las tarjetas del cierre del corte")
 
-# Opción para cargar un archivo Excel/CSV guardado anteriormente
 with st.expander("📂 Cargar respaldo anterior de Excel (.csv) si tienes uno", expanded=False):
     archivo_subido = st.file_uploader("Selecciona tu archivo Calculo_tarjetas_cierre_corte.csv", type=["csv"])
     if archivo_subido is not None:
@@ -71,7 +68,6 @@ with st.expander("📂 Cargar respaldo anterior de Excel (.csv) si tienes uno", 
             except Exception as e:
                 st.error(f"No se pudo leer el archivo: {e}")
 
-# Formulario para agregar nuevos movimientos
 with st.expander("➕ Agregar Nuevo Movimiento", expanded=True):
     col1, col2, col3, col4, col5, col6 = st.columns([1.5, 2, 1.3, 1.8, 2.2, 1.5])
     with col1:
@@ -111,7 +107,6 @@ with st.expander("➕ Agregar Nuevo Movimiento", expanded=True):
 
 st.divider()
 
-# Filtros por Persona y Día guardado
 st.subheader("🔍 Filtrar por Persona y Día Guardado")
 f_col1, f_col2 = st.columns(2)
 
@@ -129,7 +124,6 @@ for r in st.session_state.registros:
     if cumple_persona and cumple_fecha:
         registros_filtrados.append(r)
 
-# Cálculo de totales según la selección
 totales = {c: 0.0 for c in CATS}
 total_pagado = 0.0
 total_debe = 0.0
@@ -144,7 +138,6 @@ for r in registros_filtrados:
     else:
         total_debe += cant
 
-# Mostrar tarjetas de resumen
 st.subheader("Resumen por Bancos, Gastos y Préstamos")
 cols = st.columns(4)
 items_resumen = list(totales.items()) + [("TOTAL PAGADO", total_pagado), ("TOTAL DEBE", total_debe)]
@@ -155,7 +148,6 @@ for idx, (nombre, valor) in enumerate(items_resumen):
 
 st.divider()
 
-# Corregir, Cambiar Estado o Borrar
 if registros_filtrados:
     st.subheader("✏️ Corregir, Cambiar Estado (Pagado/Debe) o Borrar")
     opciones_reg = [
@@ -203,12 +195,10 @@ if registros_filtrados:
 
     st.divider()
 
-    # Tabla general
     st.subheader("Detalle de Movimientos")
     df_vista = pd.DataFrame(registros_filtrados)[["Persona", "Banco / Categoría", "Día", "Fecha y Hora", "Por qué", "Cantidad", "Estado"]]
     st.dataframe(df_vista, use_container_width=True, hide_index=True)
 
-    # Generar documento completo para Excel (Detalle + Resumen de totales)
     lineas_excel = [
         "Cálculo de las tarjetas del cierre del corte",
         "",
@@ -225,6 +215,18 @@ if registros_filtrados:
         lineas_excel.append(f"{nombre};{valor:.2f}")
 
     contenido_csv = "\n".join(lineas_excel).encode("utf-8-sig")
+
+    st.download_button(
+        label="📥 Generar y Descargar Documento Excel (.csv) con Todo el Resumen",
+        data=contenido_csv,
+        file_name="Calculo_tarjetas_cierre_corte.csv",
+        mime="text/csv",
+        type="primary",
+        use_container_width=True
+    )
+else:
+
+
 
 
 
